@@ -1,20 +1,17 @@
-import traverse, { type NodePath } from "@babel/traverse";
+import type { NodePath } from "@babel/traverse";
 import * as t from "@babel/types";
 import { concatIR, expressionIR, generateIR, staticIR } from "../ir";
-import { RUNTIME_ESCAPE, RUNTIME_RAW } from "./constants";
+import { isEmailComponentImport } from "./components";
+import {
+  RUNTIME_BUTTON, RUNTIME_ELEMENT, RUNTIME_ESCAPE, RUNTIME_HTML, RUNTIME_IMG, RUNTIME_PREVIEW,
+  RUNTIME_PRIMITIVE, RUNTIME_RAW, RUNTIME_SECTION, RUNTIME_TEXT_COMPONENT, RUNTIME_TEXT_ELEMENT,
+  RUNTIME_TEXT_PRIMITIVE, RUNTIME_TEXT_VALUE,
+} from "./constants";
 import { EmailCompilerError } from "./errors";
 import { cleanJsxText, jsxNameToString } from "./jsx-utils";
+import type { PrimitiveShell } from "./types";
 
-function escapeStaticText(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#x27;");
-}
-
-export function memberExpressionFromJsx(name: t.JSXMemberExpression): t.MemberExpression {
+function memberExpressionFromJsx(name: t.JSXMemberExpression): t.MemberExpression {
   const object = t.isJSXIdentifier(name.object)
     ? t.identifier(name.object.name)
     : memberExpressionFromJsx(name.object);
@@ -109,129 +106,143 @@ function safeBindingsForFunction(path: NodePath, reactNodeTypes: Map<string, Set
   return bindings;
 }
 
-export function concat(expressions: t.Expression[]): t.Expression {
-  return generateIR(
-    concatIR(
-      expressions.map((expression) =>
-        t.isStringLiteral(expression) ? staticIR(expression.value) : expressionIR(expression),
-      ),
-    ),
-  );
+interface LoweringContext {
+  id: string;
+  text?: boolean;
+  reactEmailBindings: Map<string, string>;
+  importedBindings: Map<string, string>;
+  reactNodeTypes?: Map<string, Set<string>>;
+  generated?: WeakSet<t.Node>;
+  shell?: PrimitiveShell | undefined;
+  props?: () => t.ObjectExpression;
 }
 
-function rawExpression(expression: t.Expression): t.CallExpression {
-  return t.callExpression(t.identifier(RUNTIME_RAW), [expression]);
+const primitiveRenderers: ReadonlyMap<string, string> = new Map([
+  ["Button", RUNTIME_BUTTON],
+  ["Html", RUNTIME_HTML],
+  ["Img", RUNTIME_IMG],
+  ["Preview", RUNTIME_PREVIEW],
+  ["Section", RUNTIME_SECTION],
+]);
+
+function call(name: string, args: t.Expression[]): t.CallExpression {
+  return t.callExpression(t.identifier(name), args);
 }
 
-function escapedExpression(expression: t.Expression): t.CallExpression {
-  return t.callExpression(t.identifier(RUNTIME_ESCAPE), [expression]);
+function concat(parts: t.Expression[]): t.Expression {
+  return generateIR(concatIR(parts.map((part) =>
+    t.isStringLiteral(part) ? staticIR(part.value) : expressionIR(part),
+  )));
 }
 
-function isGenerated(expression: t.Expression, generated: WeakSet<t.Node>): boolean {
-  return generated.has(expression);
-}
-
-function compileDynamicChild(
-  expression: t.Expression,
-  safeBindings: Set<string>,
-  generated: WeakSet<t.Node>,
+export function lowerJsx(
+  path: NodePath<t.JSXElement | t.JSXFragment>,
+  context: LoweringContext,
 ): t.Expression {
-  if (isGenerated(expression, generated)) return expression;
-  if (t.isIdentifier(expression) && safeBindings.has(expression.name)) return rawExpression(expression);
+  const { id, generated, shell, text = false } = context;
+  const safeBindings = context.reactNodeTypes && safeBindingsForFunction(path, context.reactNodeTypes);
 
-  if (t.isConditionalExpression(expression)) {
-    const compiled = t.conditionalExpression(
-      expression.test,
-      compileDynamicChild(expression.consequent, safeBindings, generated),
-      compileDynamicChild(expression.alternate, safeBindings, generated),
-    );
-    generated.add(compiled);
-    return compiled;
-  }
-
-  if (t.isLogicalExpression(expression) && expression.operator === "&&") {
-    const compiled = t.conditionalExpression(
-      expression.left,
-      compileDynamicChild(expression.right, safeBindings, generated),
-      t.stringLiteral(""),
-    );
-    generated.add(compiled);
-    return compiled;
-  }
-
-  if (t.isLogicalExpression(expression) && expression.operator === "??") {
-    const value = t.identifier("__nullishValue");
-    const compiled = t.callExpression(
-      t.arrowFunctionExpression(
-        [value],
-        t.conditionalExpression(
-          t.binaryExpression("!=", value, t.nullLiteral()),
-          compileDynamicChild(value, safeBindings, generated),
-          compileDynamicChild(expression.right, safeBindings, generated),
-        ),
-      ),
-      [expression.left],
-    );
-    generated.add(compiled);
-    return compiled;
-  }
-
-  if (
-    t.isCallExpression(expression) &&
-    t.isMemberExpression(expression.callee) &&
-    t.isIdentifier(expression.callee.property, { name: "map" })
-  ) {
-    const callback = expression.arguments[0];
+  function lowerDynamic(expression: t.Expression): t.Expression {
+    if (text) return call(RUNTIME_TEXT_VALUE, [expression]);
+    if (generated?.has(expression)) return expression;
+    if (t.isIdentifier(expression) && safeBindings?.has(expression.name)) {
+      return call(RUNTIME_RAW, [expression]);
+    }
+    if (t.isConditionalExpression(expression)) {
+      return t.conditionalExpression(
+        expression.test, lowerDynamic(expression.consequent), lowerDynamic(expression.alternate),
+      );
+    }
+    if (t.isLogicalExpression(expression, { operator: "&&" })) {
+      return t.conditionalExpression(expression.left, lowerDynamic(expression.right), t.stringLiteral(""));
+    }
+    if (t.isLogicalExpression(expression, { operator: "??" })) {
+      const value = t.identifier("__nullishValue");
+      return t.callExpression(t.arrowFunctionExpression([value], t.conditionalExpression(
+        t.binaryExpression("!=", value, t.nullLiteral()),
+        lowerDynamic(value),
+        lowerDynamic(expression.right),
+      )), [expression.left]);
+    }
     if (
-      (t.isArrowFunctionExpression(callback) || t.isFunctionExpression(callback)) &&
-      t.isExpression(callback.body) &&
-      isGenerated(callback.body, generated)
+      t.isCallExpression(expression) && t.isMemberExpression(expression.callee) &&
+      t.isIdentifier(expression.callee.property, { name: "map" })
     ) {
-      return rawExpression(expression);
+      const callback = expression.arguments[0];
+      if (
+        (t.isArrowFunctionExpression(callback) || t.isFunctionExpression(callback)) &&
+        t.isExpression(callback.body) && generated?.has(callback.body)
+      ) {
+        return call(RUNTIME_RAW, [expression]);
+      }
     }
+    return call(RUNTIME_ESCAPE, [expression]);
   }
 
-  return escapedExpression(expression);
-}
-
-export function compileChildren(
-  children: t.Node[],
-  path: NodePath,
-  reactNodeTypes: Map<string, Set<string>>,
-  generated: WeakSet<t.Node>,
-  id: string,
-): t.Expression {
-  const safeBindings = safeBindingsForFunction(path, reactNodeTypes);
-  const expressions: t.Expression[] = [];
-
-  for (const child of children) {
+  const parts: t.Expression[] = [];
+  for (const child of path.node.children as t.Node[]) {
     if (t.isExpression(child)) {
-      expressions.push(compileDynamicChild(child, safeBindings, generated));
-      continue;
-    }
-    if (t.isJSXText(child)) {
-      const value = cleanJsxText(child.value);
-      if (value) expressions.push(t.stringLiteral(escapeStaticText(value)));
-      continue;
-    }
-    if (t.isJSXSpreadChild(child)) {
+      parts.push(lowerDynamic(child));
+    } else if (t.isJSXText(child)) {
+      parts.push(t.stringLiteral(cleanJsxText(child.value, !text)));
+    } else if (t.isJSXSpreadChild(child)) {
       throw new EmailCompilerError("JSX spread children are not supported", id, child);
-    }
-    if (t.isJSXElement(child) || t.isJSXFragment(child)) {
-      throw new EmailCompilerError("Internal error: nested JSX was not lowered", id, child);
-    }
-    if (!t.isJSXExpressionContainer(child)) {
+    } else if (t.isJSXExpressionContainer(child)) {
+      if (t.isJSXEmptyExpression(child.expression)) continue;
+      if (!t.isExpression(child.expression)) {
+        throw new EmailCompilerError("Unsupported JSX child expression", id, child);
+      }
+      parts.push(lowerDynamic(child.expression));
+    } else {
       throw new EmailCompilerError("Unsupported JSX child", id, child);
     }
-    if (t.isJSXEmptyExpression(child.expression)) continue;
-    if (!t.isExpression(child.expression)) {
-      throw new EmailCompilerError("Unsupported JSX child expression", id, child);
-    }
-    expressions.push(compileDynamicChild(child.expression, safeBindings, generated));
   }
 
-  const result = concat(expressions);
-  generated.add(result);
+  const children = concat(parts);
+  const name = t.isJSXElement(path.node) ? path.node.openingElement.name : undefined;
+  const nameString = name ? jsxNameToString(name) : "";
+  const props = () => context.props!();
+
+  function lowerElement(): t.Expression {
+    if (!name || (t.isJSXMemberExpression(name) && nameString === "React.Fragment")) return children;
+    if (t.isJSXIdentifier(name)) {
+      if (/^[a-z]/.test(nameString)) {
+        return call(text ? RUNTIME_TEXT_ELEMENT : RUNTIME_ELEMENT, [t.stringLiteral(nameString), props(), children]);
+      }
+      const primitive = context.reactEmailBindings.get(nameString);
+      if (primitive) {
+        if (text) return call(RUNTIME_TEXT_PRIMITIVE, [t.stringLiteral(primitive), props(), children]);
+        if (primitive === "Tailwind") return children;
+        if (shell) {
+          const prefix = t.stringLiteral(shell.prefix);
+          const suffix = t.stringLiteral(shell.suffix);
+          return concat(shell.consumesChildren ? [prefix, suffix] : [prefix, children, suffix]);
+        }
+        const renderer = primitiveRenderers.get(primitive);
+        return renderer
+          ? call(renderer, [props(), children])
+          : call(RUNTIME_PRIMITIVE, [t.stringLiteral(primitive), props(), children]);
+      }
+      const importedFrom = context.importedBindings.get(nameString);
+      if (importedFrom && !isEmailComponentImport(importedFrom)) {
+        throw new EmailCompilerError(
+          `Component <${nameString}> must be imported from another .email.tsx module`, id, name,
+        );
+      }
+    } else if (text || !t.isJSXMemberExpression(name)) {
+      const message = text ? "Unsupported JSX element in text renderer" : "Unsupported JSX element";
+      throw new EmailCompilerError(`${message}: ${nameString}`, id, name);
+    }
+
+    const callee = t.isJSXMemberExpression(name) ? memberExpressionFromJsx(name) : t.identifier(nameString);
+    const componentProps = props();
+    componentProps.properties.push(t.objectProperty(t.identifier("children"), children));
+    return text
+      ? call(RUNTIME_TEXT_COMPONENT, [callee, componentProps])
+      : t.callExpression(callee, [componentProps]);
+  }
+
+  const result = lowerElement();
+  generated?.add(result);
   return result;
 }
-

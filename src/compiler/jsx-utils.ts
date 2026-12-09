@@ -1,23 +1,10 @@
 import * as t from "@babel/types";
 import { EmailCompilerError } from "./errors";
+import { decodeText, getWasmCompiler } from "./wasm";
 
-export function cleanJsxText(value: string): string {
-  const lines = value.replace(/\r\n?/g, "\n").split("\n");
-  let lastNonEmptyLine = 0;
-  for (let index = 0; index < lines.length; index++) {
-    if (/[^\t ]/.test(lines[index]!)) lastNonEmptyLine = index;
-  }
-
-  let result = "";
-  for (let index = 0; index < lines.length; index++) {
-    let line = lines[index]!.replace(/\t/g, " ");
-    if (index !== 0) line = line.replace(/^\s+/, "");
-    if (index !== lines.length - 1) line = line.replace(/\s+$/, "");
-    if (!line) continue;
-    result += line;
-    if (index !== lastNonEmptyLine) result += " ";
-  }
-  return result;
+export function cleanJsxText(value: string, escape = false): string {
+  const units = Uint16Array.from({ length: value.length }, (_, index) => value.charCodeAt(index));
+  return decodeText(getWasmCompiler().normalize_jsx_text(units, escape));
 }
 
 export function jsxNameToString(

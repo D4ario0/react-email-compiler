@@ -50,9 +50,10 @@ export function analyzeImports(ast: t.File, id: string): ImportAnalysis {
           );
         }
 
+        const expression = t.valueToNode(staticExport);
         const binding = path.scope.getBinding(specifier.local.name);
         for (const reference of binding?.referencePaths ?? []) {
-          reference.replaceWith(t.valueToNode(staticExport));
+          reference.replaceWith(t.cloneNode(expression, true));
         }
       }
     },

@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { compileEmailModule } from "../src/compiler";
@@ -69,6 +69,12 @@ describe("build-time module evaluator", () => {
     expect(result.html).toContain("<!DOCTYPE html");
     expect(result.html).toContain("Hello <!-- -->&lt;Alex&gt;");
     expect(result.text).toBe("Hello <Alex>");
+    const cacheDirectory = join(directory, "cache");
+    const [prepared] = await readdir(cacheDirectory);
+    const bundle = await readFile(join(cacheDirectory, prepared!), "utf8");
+    const imports = bundle.split("\n").filter((line) => line.startsWith("import "));
+    expect(imports.join("\n")).not.toMatch(/react-email[/\\]dist[/\\](?:index|components[/\\]code-block[/\\]code-block)\.[cm]js/);
+    expect(bundle).not.toContain("prismjs");
   });
 
   it("propagates errors from statically pre-rendered components", async () => {

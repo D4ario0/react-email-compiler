@@ -1,17 +1,38 @@
 {
   "name": "react-email-compiler",
-  "version": "0.1.1-alpha.1",
+  "version": "0.1.2-beta.1",
   "description": "AOT compiler for React Email that generates React-free HTML and plain-text functions",
-  "author": "D4ario0",
+  "keywords": [
+    "aot",
+    "aws-ses",
+    "compiler",
+    "email",
+    "esbuild",
+    "next",
+    "react",
+    "react-email",
+    "resend",
+    "rolldown",
+    "rollup",
+    "transactional-email",
+    "unplugin",
+    "vite"
+  ],
   "homepage": "https://github.com/D4ario0/react-email-compiler#readme",
+  "bugs": {
+    "url": "https://github.com/D4ario0/react-email-compiler/issues"
+  },
+  "license": "GPL-2.0-only",
+  "author": "D4ario0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/D4ario0/react-email-compiler.git"
   },
-  "bugs": {
-    "url": "https://github.com/D4ario0/react-email-compiler/issues"
-  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./dist/index.d.mts",
@@ -50,51 +71,21 @@
       "import": "./dist/farm.mjs"
     }
   },
-  "files": [
-    "dist"
-  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
   "scripts": {
-    "build": "tsdown",
+    "build": "node scripts/build-wasm.mjs && tsdown && node scripts/build-wasm.mjs --copy-to-dist",
     "bench": "pnpm build && node --expose-gc bench/run.mjs",
     "bench:runtime": "pnpm build && BENCH_MODE=runtime node --expose-gc bench/run.mjs",
     "bench:build": "pnpm build && BENCH_MODE=build node --expose-gc bench/run.mjs",
     "bench:quick": "pnpm build && BENCH_DURATION_MS=100 node --expose-gc bench/run.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "node scripts/build-wasm.mjs && vitest run",
     "verify:dist": "node scripts/verify-dist.mjs",
-    "check": "pnpm typecheck && pnpm test && pnpm build && pnpm verify:dist"
-  },
-  "keywords": [
-    "react-email",
-    "react",
-    "next",
-    "resend",
-    "aws-ses",
-    "aot",
-    "compiler",
-    "email",
-    "transactional-email",
-    "vite",
-    "rollup",
-    "rolldown",
-    "esbuild",
-    "unplugin"
-  ],
-  "license": "GPL-2.0-only",
-  "publishConfig": {
-    "access": "public",
-    "tag": "alpha"
-  },
-  "packageManager": "pnpm@10.33.0",
-  "sideEffects": false,
-  "engines": {
-    "node": ">=20"
-  },
-  "peerDependencies": {
-    "@react-email/render": ">=2.1.0 <2.2.0",
-    "react": ">=18 <20",
-    "react-dom": ">=18 <20",
-    "react-email": ">=6.9.0 <6.10.0"
+    "check": "pnpm typecheck && pnpm test && pnpm build && pnpm verify:dist",
+    "build:wasm": "node scripts/build-wasm.mjs"
   },
   "dependencies": {
     "@babel/generator": "^8.0.0",
@@ -108,8 +99,6 @@
     "@react-email/render": "^2.1.0",
     "@types/node": "^26.2.0",
     "@types/react": "^19.2.18",
-    "@types/react-dom": "^19.2.4",
-    "csstype": "^3.2.3",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-email": "^6.9.2",
@@ -118,5 +107,15 @@
     "typescript": "^5.9.3",
     "vite": "^8.2.1",
     "vitest": "^4.1.10"
-  }
+  },
+  "peerDependencies": {
+    "@react-email/render": ">=2.1.0 <2.2.0",
+    "react": ">=18 <20",
+    "react-dom": ">=18 <20",
+    "react-email": ">=6.9.0 <6.10.0"
+  },
+  "engines": {
+    "node": "^22.18.0 || >=24.11.0"
+  },
+  "packageManager": "pnpm@10.33.0"
 }

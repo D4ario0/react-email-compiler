@@ -55,3 +55,11 @@ bench/results/latest.json
 The JSON file is ignored because results depend on hardware, Node.js, operating system, dependency versions, and filesystem cache state.
 
 See [`../BENCHMARK.md`](../BENCHMARK.md) for the committed representative results, fixture descriptions, methodology, aggregate calculations, and limitations.
+
+## Compiler workers
+
+Run `pnpm build` and then `node bench/workers.mjs` to compare direct compilation against pools of 2, 4, and 8 Node workers, subject to available CPUs. The benchmark uses the diverse email fixtures and a larger corpus built by repeating them under distinct module IDs. It checks generated code and source maps for equality across worker counts.
+
+Cold measurements include compiler loading, pool startup, compilation, and message transfer. Warm measurements reuse the workers and their compiler sessions. This measures template compilation with the compiler API's default module-evaluation setting. It excludes bundler graph traversal and static export evaluation.
+
+To benchmark an existing Oxc Wasm frontend probe, set `BENCH_OXC_PROBE` to its Node bindings path. The bindings must export `roundtrip(source, filename)`, returning JSON with `code` and a JSON-encoded `map`. This mode measures the Oxc frontend alone.

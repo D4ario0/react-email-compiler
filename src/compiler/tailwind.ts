@@ -1,13 +1,5 @@
-import { createHash } from "node:crypto";
 import traverse from "@babel/traverse";
 import * as t from "@babel/types";
-import {
-  inlineStyles,
-  sanitizeStyleSheet,
-  setupTailwind,
-  type TailwindConfig,
-} from "react-email";
-import type { CompilationSession } from "../session";
 import { RUNTIME_CLASS_PROPS } from "./constants";
 import { EmailCompilerError } from "./errors";
 import { jsxAttributeExpression, jsxNameToString } from "./jsx-utils";
@@ -124,49 +116,6 @@ export function compileProps(
   }
 
   return t.objectExpression(properties);
-}
-
-export async function compileTailwindStyles(
-  classNames: Set<string>,
-  config: TailwindConfig | undefined,
-  session: CompilationSession,
-): Promise<Map<string, TailwindStyles>> {
-  if (!config || classNames.size === 0) return new Map();
-
-  const cacheKey = createHash("sha256")
-    .update(
-      JSON.stringify(config, (_key, value) =>
-        typeof value === "function" ? value.toString() : value,
-      ),
-    )
-    .update("\0")
-    .update([...classNames].sort().join("\0"))
-    .digest("hex");
-
-  return session.memoize("tailwind-styles", cacheKey, async () => {
-    const result = new Map<string, TailwindStyles>();
-    const setup = await setupTailwind({ config });
-    const classes = [...classNames]
-      .flatMap((className) => className.trim().split(/\s+/))
-      .filter(Boolean);
-    setup.addUtilities(classes);
-    const styleSheet = setup.getStyleSheet();
-    sanitizeStyleSheet(styleSheet);
-
-    for (const className of classNames) {
-      const names = className.trim().split(/\s+/).filter(Boolean);
-      const style = inlineStyles(styleSheet, names);
-      const residual = names.filter(
-        (name) => Object.keys(inlineStyles(styleSheet, [name])).length === 0,
-      );
-      result.set(className, {
-        ...(residual.length > 0 ? { residualClassName: residual.join(" ") } : {}),
-        style,
-      });
-    }
-
-    return result;
-  });
 }
 
 function staticStringValues(expression: t.Expression, bindings: Map<string, string[]>): string[] {

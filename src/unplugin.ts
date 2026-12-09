@@ -49,6 +49,7 @@ export const unpluginFactory: UnpluginFactory<ReactEmailCompilerOptions | undefi
           ...options,
           compilationSession,
           evaluateModule: options?.evaluateModule ?? true,
+          discoverExports: options?.discoverExports ?? false,
           runtimeModule: options?.runtimeModule ?? runtimeFile,
         });
       },

@@ -1,12 +1,6 @@
-import { createHash } from "node:crypto";
 import * as t from "@babel/types";
-import { createElement, type ElementType } from "react";
-import * as ReactEmail from "react-email";
-import { render as renderReactEmail } from "react-email";
-import type { CompilationSession } from "../session";
 import { cleanJsxText } from "./jsx-utils";
-import { renderWithReactModuleEnvironment } from "./react-render-boundary";
-import type { PrimitiveShell, StaticValue } from "./types";
+import type { StaticValue } from "./types";
 
 export function staticValue(expression: t.Expression): StaticValue {
   if (t.isStringLiteral(expression) || t.isNumericLiteral(expression) || t.isBooleanLiteral(expression)) {
@@ -48,55 +42,6 @@ export function staticValue(expression: t.Expression): StaticValue {
     return { known: true, value };
   }
   return { known: false };
-}
-
-function normalizeReactShell(html: string): string {
-  return html
-    .replace(/^<!DOCTYPE[^>]*>/, "")
-    .replaceAll("<!--$-->", "")
-    .replaceAll("<!--/$-->", "")
-    .replaceAll("<!--html-->", "")
-    .replaceAll("<!--head-->", "")
-    .replaceAll("<!--body-->", "")
-    .replaceAll("<!-- -->", "");
-}
-
-export function renderPrimitiveShell(
-  primitive: string,
-  propsExpression: t.ObjectExpression,
-  session: CompilationSession,
-  staticChildren?: string,
-): Promise<PrimitiveShell | undefined> {
-  if (["Html", "Preview", "Tailwind"].includes(primitive)) return Promise.resolve(undefined);
-  const props = staticValue(propsExpression);
-  if (!props.known || !props.value || typeof props.value !== "object") return Promise.resolve(undefined);
-
-  const cacheKey = `${primitive}:${JSON.stringify(props.value)}:${staticChildren ?? ""}`;
-  return session.memoize("primitive-shell", cacheKey, async () => {
-    const component = (ReactEmail as unknown as Record<string, unknown>)[primitive];
-    if (!component) return undefined;
-    const marker = `__REACT_EMAIL_COMPILER_CHILD_${createHash("sha1").update(cacheKey).digest("hex").slice(0, 12)}__`;
-    const element = ["Hr", "Img", "Font", "CodeBlock"].includes(primitive)
-      ? createElement(component as ElementType, props.value as Record<string, unknown>)
-      : createElement(
-          component as ElementType,
-          props.value as Record<string, unknown>,
-          primitive === "Markdown" ? staticChildren : marker,
-        );
-    const html = normalizeReactShell(
-      await renderWithReactModuleEnvironment(() => renderReactEmail(element)),
-    );
-    const markerIndex = html.indexOf(marker);
-    if (markerIndex < 0) {
-      const toPlainText = (ReactEmail as unknown as { toPlainText(html: string): string }).toPlainText;
-      return { prefix: html, suffix: "", text: toPlainText(html), consumesChildren: true };
-    }
-    if (html.indexOf(marker, markerIndex + marker.length) >= 0) return undefined;
-    return {
-      prefix: html.slice(0, markerIndex),
-      suffix: html.slice(markerIndex + marker.length),
-    };
-  });
 }
 
 export function staticStringChildren(children: t.JSXElement["children"]): string | undefined {

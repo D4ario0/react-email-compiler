@@ -27,7 +27,7 @@ Application code stays familiar:
 - dynamic props, conditions, loops, and escaping
 - HTML and plain-text output
 
-The compiler is a dev dependency. It doesn't ask the rest of your application to know that it exists.
+The compiler is a dev dependency. The bundler adapters load the packaged Rust WebAssembly compiler during the build to lower JSX to HTML and plain-text expressions. Generated emails use the existing JavaScript runtime.
 
 ## Install
 
@@ -37,7 +37,7 @@ pnpm add -D react-email-compiler react react-dom react-email @react-email/render
 
 Requirements:
 
-- Node.js 20+
+- Node.js 22.18+ on the 22.x line, or Node.js 24.11+
 - React 18 or 19 during the build
 - React Email 6.9.x
 - ESM
@@ -269,13 +269,15 @@ ReactEmailCompiler({
 });
 ```
 
-Force runtime export discovery for every compiled module:
+Bundler adapters skip export discovery by default. Enable it for every compiled module with:
 
 ```ts
 ReactEmailCompiler({
   discoverExports: true,
 });
 ```
+
+Direct calls to `compileEmailModule` still discover exports for static templates by default. Pass `discoverExports: false` to skip that metadata while keeping static rendering.
 
 ## Options
 
@@ -302,19 +304,25 @@ Right now it targets React Email 6.9.x. React Email changes, compiler bugs happe
 
 ## Development
 
+Building or testing from source requires Rust, the `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` 0.2.130. The published package includes the compiled Wasm binary and Node bindings.
+
 ```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
 pnpm check
 pnpm bench
 ```
 
 The verification suite includes:
 
-- 59 compiler, parity, runtime, and integration tests
+- compiler, parity, runtime, and integration tests
 - HTML comparison against `@react-email/render`
 - plain-text comparison against `toPlainText()`
 - Vite, esbuild, and Rolldown builds
 - React-free distribution checks
 - a 10-fixture runtime and bundle benchmark
+
+The module compiler uses Oxc in Rust/Wasm to parse TSX, resolve scopes, lower JSX for HTML and plain text, and emit JavaScript and source maps. Oxc discovers Tailwind classes, static export candidates, and React Email props. The JavaScript host runs Tailwind, renders static React Email content, and evaluates modules. Babel supports the public IR API and compatibility compilation for cases such as source strings with lone UTF-16 surrogates.
 
 Benchmark details are in [BENCHMARK.md](./BENCHMARK.md).
 
