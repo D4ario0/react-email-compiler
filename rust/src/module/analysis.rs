@@ -12,11 +12,19 @@ pub struct Analysis {
     static_imports: Vec<(String, String)>,
     static_exports: Vec<String>,
     wants_shells: bool,
+    diagnostic: Option<Diagnostic>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Diagnostic {
+    pub message: std::borrow::Cow<'static, str>,
+    pub offset: Option<u32>,
 }
 
 impl Analysis {
     pub(super) fn needs_host(&self, options: &Options) -> bool {
-        self.wants_shells
+        self.diagnostic.is_some()
+            || self.wants_shells
             || !self.static_imports.is_empty()
             || !self.static_exports.is_empty()
             || (options.evaluate && options.discover_exports)
@@ -49,12 +57,29 @@ pub(super) fn analyze<'a>(
         }
         for specifier in import.specifiers.iter().flatten() {
             let ImportDeclarationSpecifier::ImportSpecifier(specifier) = specifier else {
-                return None;
+                result.diagnostic = Some(Diagnostic {
+                    message: "Namespace and default imports from react-email are not supported"
+                        .into(),
+                    offset: Some(specifier.span().start),
+                });
+                return Some(result);
             };
             let imported = specifier.imported.name();
             match imported.as_str() {
-                "Tailwind" if !options.tailwind => return None,
-                "CodeBlock" | "Markdown" if !options.render_static_primitives => return None,
+                "Tailwind" if !options.tailwind => {
+                    result.diagnostic = Some(Diagnostic {
+                        message: "This template uses <Tailwind>, but the plugin has no tailwindConfig option".into(),
+                        offset: None,
+                    });
+                    return Some(result);
+                }
+                "CodeBlock" | "Markdown" if !options.render_static_primitives => {
+                    result.diagnostic = Some(Diagnostic {
+                        message: "CodeBlock and Markdown require renderStaticPrimitives because parsing runs at build time".into(),
+                        offset: None,
+                    });
+                    return Some(result);
+                }
                 name if !PRIMITIVES.contains(&name) => {
                     result
                         .static_imports
@@ -78,7 +103,7 @@ pub(super) fn analyze<'a>(
     };
     classes.visit_program(program);
     AttributeClasses(&mut classes).visit_program(program);
-    classes.valid.then_some(result)
+    (classes.valid || result.diagnostic.is_some()).then_some(result)
 }
 
 struct ClassNames<'a, 'context> {
@@ -168,8 +193,22 @@ impl<'a> Visit<'a> for ClassNames<'a, '_> {
 struct AttributeClasses<'visitor, 'a, 'context>(&'visitor mut ClassNames<'a, 'context>);
 
 impl<'a> Visit<'a> for AttributeClasses<'_, 'a, '_> {
+    fn visit_jsx_spread_child(&mut self, child: &JSXSpreadChild<'a>) {
+        self.0.result.diagnostic.get_or_insert(Diagnostic {
+            message: "JSX spread children are not supported".into(),
+            offset: Some(child.span.start),
+        });
+    }
+
     fn visit_jsx_attribute(&mut self, attr: &JSXAttribute<'a>) {
         let classes = &mut self.0;
+        if matches!(&attr.name, JSXAttributeName::Identifier(name) if name.name == "dangerouslySetInnerHTML")
+        {
+            classes.result.diagnostic.get_or_insert(Diagnostic {
+                message: "dangerouslySetInnerHTML is not supported in email templates".into(),
+                offset: Some(attr.span.start),
+            });
+        }
         if matches!(&attr.name, JSXAttributeName::Identifier(name) if name.name == "className") {
             match &attr.value {
                 Some(JSXAttributeValue::StringLiteral(value)) => {
@@ -191,7 +230,10 @@ impl<'a> Visit<'a> for AttributeClasses<'_, 'a, '_> {
                     };
                     let candidates = classes.candidates(expression);
                     if classes.tailwind && candidates.is_empty() {
-                        classes.valid = false;
+                        classes.result.diagnostic.get_or_insert(Diagnostic {
+                            message: "Dynamic Tailwind className values need statically discoverable string defaults".into(),
+                            offset: Some(attr.span.start),
+                        });
                     }
                     for candidate in &candidates {
                         classes.class_name(candidate.clone());
@@ -220,12 +262,13 @@ pub struct PrimitiveRequest {
 pub(super) struct PrimitiveRequests<'visitor, 'a, 'config> {
     pub lower: &'visitor mut Lower<'a, 'config>,
     pub requests: Vec<PrimitiveRequest>,
+    pub diagnostic: Option<Diagnostic>,
     pub valid: bool,
 }
 
 impl<'a> Visit<'a> for PrimitiveRequests<'_, 'a, '_> {
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
-        if !self.valid {
+        if !self.valid || self.diagnostic.is_some() {
             return;
         }
         let primitive = match &element.opening_element.name {
@@ -255,7 +298,7 @@ impl<'a> Visit<'a> for PrimitiveRequests<'_, 'a, '_> {
                             None
                         };
                         if primitive == "Markdown" && children.is_none() {
-                            self.valid = false;
+                            self.diagnostic = Some(Diagnostic { message: "Markdown requires static string children so Markdown parsing can run at build time".into(), offset: Some(element.span.start) });
                             return;
                         }
                         self.requests.push(PrimitiveRequest {
@@ -266,7 +309,15 @@ impl<'a> Visit<'a> for PrimitiveRequests<'_, 'a, '_> {
                         });
                     }
                     None if parser => {
-                        self.valid = false;
+                        self.diagnostic = Some(Diagnostic {
+                            message: if primitive == "Markdown" {
+                                "Markdown requires statically analyzable props"
+                            } else {
+                                "CodeBlock requires statically analyzable props"
+                            }
+                            .into(),
+                            offset: Some(element.span.start),
+                        });
                         return;
                     }
                     None => {}

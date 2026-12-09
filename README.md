@@ -322,7 +322,7 @@ The verification suite includes:
 - React-free distribution checks
 - a 10-fixture runtime and bundle benchmark
 
-The module compiler uses Oxc in Rust/Wasm to parse TSX, resolve scopes, lower JSX for HTML and plain text, and emit JavaScript and source maps. Oxc discovers Tailwind classes, static export candidates, and React Email props. The JavaScript host runs Tailwind, renders static React Email content, and evaluates modules. Babel supports the public IR API and compatibility compilation for cases such as source strings with lone UTF-16 surrogates.
+The module compiler uses Oxc in Rust/Wasm to parse TSX, resolve scopes, lower JSX for HTML and plain text, and emit JavaScript and source maps. Oxc discovers Tailwind classes, static export candidates, and React Email props. The JavaScript host runs Tailwind, renders static React Email content, and evaluates modules. The public IR helpers use Babel node types.
 
 Benchmark details are in [BENCHMARK.md](./BENCHMARK.md).
 

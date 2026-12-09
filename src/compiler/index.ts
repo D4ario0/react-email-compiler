@@ -21,6 +21,5 @@ export async function compileEmailModule(
   const native = await compileWithOxc(code, id, options, session);
   if (native) return native;
 
-  const { compileCompatibilityModule } = await import("./compatibility");
-  return compileCompatibilityModule(code, id, options, session);
+  throw new EmailCompilerError("Oxc could not compile this template", id);
 }

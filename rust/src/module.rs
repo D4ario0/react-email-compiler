@@ -213,6 +213,7 @@ struct Lower<'a, 'config> {
     safe_children: HashMap<SymbolId, &'a str>,
     text: bool,
     unsupported: bool,
+    diagnostic: Option<analysis::Diagnostic>,
 }
 
 impl<'a> Lower<'a, '_> {
@@ -696,6 +697,13 @@ impl<'a> Lower<'a, '_> {
         if let Some(source) = symbol.and_then(|symbol| self.external.get(&symbol))
             && !is_email_import(source)
         {
+            self.diagnostic = Some(analysis::Diagnostic {
+                message: format!(
+                    "Component <{name}> must be imported from another .email.tsx module"
+                )
+                .into(),
+                offset: Some(opening.name.span().start),
+            });
             return None;
         }
         props.push(self.property("children", children));
@@ -953,6 +961,7 @@ impl<'a> VisitMut<'a> for StaticBodies<'a, '_> {
 pub enum PassOutput {
     Module(Compiled),
     Analysis(analysis::Analysis),
+    Failure { diagnostic: analysis::Diagnostic },
     Primitives(Vec<analysis::PrimitiveRequest>),
 }
 
@@ -965,8 +974,13 @@ pub enum Pass {
 pub fn compile(source: &str, filename: &str, options: &Options, pass: Pass) -> Option<PassOutput> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::tsx()).parse();
-    if !parsed.diagnostics.is_empty() {
-        return None;
+    if let Some(error) = parsed.diagnostics.first() {
+        return Some(PassOutput::Failure {
+            diagnostic: analysis::Diagnostic {
+                message: error.to_string().into(),
+                offset: error.labels.first().map(|label| label.offset()),
+            },
+        });
     }
     let mut program = parsed.program;
     let semantic = SemanticBuilder::new()
@@ -1015,7 +1029,12 @@ pub fn compile(source: &str, filename: &str, options: &Options, pass: Pass) -> O
                             && scoping.get_reference(*reference).is_value()
                     })
             {
-                return None;
+                return Some(PassOutput::Failure {
+                    diagnostic: analysis::Diagnostic {
+                        message: "React runtime APIs are not supported in .email.tsx files".into(),
+                        offset: Some(import.span.start),
+                    },
+                });
             }
             if source != "react-email" {
                 external.insert(symbol, source);
@@ -1065,15 +1084,20 @@ pub fn compile(source: &str, filename: &str, options: &Options, pass: Pass) -> O
         safe_children: HashMap::new(),
         text: true,
         unsupported: false,
+        diagnostic: None,
     };
     if matches!(pass, Pass::PreparePrimitives) {
         text.text = false;
         let mut visitor = analysis::PrimitiveRequests {
             lower: &mut text,
             requests: Vec::new(),
+            diagnostic: None,
             valid: true,
         };
         visitor.visit_program(&program);
+        if let Some(diagnostic) = visitor.diagnostic {
+            return Some(PassOutput::Failure { diagnostic });
+        }
         return (visitor.valid && !visitor.lower.unsupported)
             .then_some(PassOutput::Primitives(visitor.requests));
     }
@@ -1118,6 +1142,9 @@ pub fn compile(source: &str, filename: &str, options: &Options, pass: Pass) -> O
         ));
     }
 
+    if let Some(diagnostic) = text.diagnostic {
+        return Some(PassOutput::Failure { diagnostic });
+    }
     if text.unsupported {
         return None;
     }
@@ -1127,6 +1154,9 @@ pub fn compile(source: &str, filename: &str, options: &Options, pass: Pass) -> O
         ..text
     };
     html.visit_program(&mut program);
+    if let Some(diagnostic) = html.diagnostic {
+        return Some(PassOutput::Failure { diagnostic });
+    }
     if html.unsupported {
         return None;
     }

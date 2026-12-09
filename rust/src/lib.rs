@@ -67,11 +67,6 @@ fn clean_text(mut value: Vec<u16>, escape: bool) -> Vec<u16> {
     result
 }
 
-#[wasm_bindgen]
-pub fn normalize_jsx_text(value: Vec<u16>, escape: bool) -> Vec<u16> {
-    clean_text(value, escape)
-}
-
 mod module;
 
 #[wasm_bindgen]

@@ -120,3 +120,22 @@ if (!String(hostedValue).includes("padding:1rem") || !String(hostedValue).includ
 }
 
 console.log("verified packaged WebAssembly, Oxc compilation, and build-time host analysis");
+
+const invalidSource = 'const emoji = "🌈"; import Email from "react-email";';
+const invalidId = "Invalid.email.tsx";
+const invalidPlan = wasm.plan_module(invalidSource, invalidId, JSON.stringify({
+  runtimeModule, renderStaticPrimitives: true, tailwind: false, evaluate: false,
+}));
+const expectedDiagnostic = "Namespace and default imports from react-email are not supported";
+if (!invalidPlan || JSON.parse(invalidPlan).diagnostic?.message !== expectedDiagnostic) {
+  throw new Error("Oxc did not report the invalid React Email import");
+}
+try {
+  await compileEmailModule(invalidSource, invalidId);
+  throw new Error("Expected an invalid React Email import error");
+} catch (error) {
+  if (
+    error?.name !== "EmailCompilerError" ||
+    error.location?.column !== invalidSource.indexOf("Email") + 1
+  ) throw error;
+}

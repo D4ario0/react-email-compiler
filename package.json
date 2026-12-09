@@ -88,9 +88,6 @@
     "build:wasm": "node scripts/build-wasm.mjs"
   },
   "dependencies": {
-    "@babel/generator": "^8.0.0",
-    "@babel/parser": "^8.0.4",
-    "@babel/traverse": "^8.0.4",
     "@babel/types": "^8.0.4",
     "esbuild": "^0.28.2",
     "unplugin": "^3.3.0"

@@ -1,5 +1,3 @@
-import type generate from "@babel/generator";
-import type * as t from "@babel/types";
 import type { TailwindConfig } from "react-email";
 import type { EvaluatedEmailModule, EvaluateEmailModuleOptions } from "../evaluator";
 import type { CompilationSession } from "../session";
@@ -17,7 +15,15 @@ export interface CompilerOptions {
 export interface CompileResult {
   code: string;
   evaluatedModule?: EvaluatedEmailModule;
-  map: ReturnType<typeof generate>["map"];
+  map: {
+    version: number;
+    file?: string;
+    sourceRoot?: string;
+    sources: string[];
+    sourcesContent?: (string | null)[];
+    names: string[];
+    mappings: string;
+  } | null;
 }
 
 export interface TailwindStyles {
@@ -30,19 +36,4 @@ export interface PrimitiveShell {
   suffix: string;
   text?: string;
   consumesChildren?: boolean;
-}
-
-export interface StaticValue {
-  known: boolean;
-  value?: unknown;
-}
-
-export interface DynamicClassName {
-  candidates: string[];
-  expression: t.Expression;
-}
-
-export interface CollectedClassNames {
-  classNames: Set<string>;
-  dynamic: WeakMap<t.JSXAttribute, DynamicClassName>;
 }

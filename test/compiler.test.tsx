@@ -1,3 +1,4 @@
+import { SourceMap } from "node:module";
 import { render, toPlainText } from "@react-email/render";
 import * as React from "react";
 import { Html, Tailwind, Text, type TailwindConfig } from "react-email";
@@ -244,5 +245,67 @@ describe("compileEmailModule", () => {
 
     expect(String(generated.Header({}))).toContain("margin-bottom:2rem");
     expect(String(generated.Header({}))).toContain("text-align:center");
+  });
+});
+
+describe("Oxc-only compilation", () => {
+  it("reports an unsupported prop at its UTF-16 column after an emoji", async () => {
+    const line = '  return <div title="🌈" dangerouslySetInnerHTML={{ __html: html }} />;';
+    const source = ["export function Email({ html }: { html: string }) {", line, "}"].join("\r\n");
+    const id = "/emails/Unsafe.email.tsx?email";
+
+    await expect(compileEmailModule(source, id)).rejects.toMatchObject({
+      name: "EmailCompilerError",
+      id,
+      location: { line: 2, column: line.indexOf("dangerouslySetInnerHTML") + 1 },
+      message: expect.stringContaining("dangerouslySetInnerHTML is not supported"),
+    });
+  });
+
+  it("reports a source location for malformed TSX", async () => {
+    const source = "export function Email() {\n  return <div>{}</span>;\n}";
+    const id = "/emails/Malformed.email.tsx";
+
+    await expect(compileEmailModule(source, id)).rejects.toMatchObject({
+      name: "EmailCompilerError",
+      id,
+      location: { line: 2, column: expect.any(Number) },
+    });
+  });
+
+  it("preserves raw lone surrogates alongside literal private-use characters", async () => {
+    const text = "\ue001 \ud800 🌈 \udc00 \ud800";
+    const source = `export function Email() { return <p>${text}</p>; }`;
+    const { code, map } = await compileEmailModule(source, "/emails/Unicode.email.tsx");
+    // Bundlers and package consumers can transport emitted source as UTF-8.
+    const emitted = Buffer.from(code).toString("utf8");
+    const { Email } = evaluateCommonJs(emitted) as { Email(): unknown };
+    const value = Email();
+
+    expect(await runtime.renderEmailValue(value)).toBe(`<p>${text}</p>`);
+    expect(runtime.toPlainTextEmailValue(value)).toBe(text);
+    expect(map?.sourcesContent).toEqual([source]);
+  });
+
+  it("maps an escaped dynamic expression back to its TSX source after an emoji", async () => {
+    const source = 'export function Email({ label }: { label: string }) { return <p>🌈 {label}</p>; }';
+    const id = "/emails/Mapping.email.tsx";
+    const { code, map } = await compileEmailModule(source, id);
+    const lines = code.split("\n");
+    const line = lines.findIndex((line) => line.includes("__reactEmailEscape(label)"));
+
+    expect(line).toBeGreaterThanOrEqual(0);
+    expect(map?.sourcesContent).toEqual([source]);
+    const sourceMap = new SourceMap({
+      ...map!,
+      file: map?.file ?? id,
+      sourceRoot: map?.sourceRoot ?? "",
+      sourcesContent: [source],
+    });
+    expect(sourceMap.findEntry(line, lines[line]!.lastIndexOf("label"))).toMatchObject({
+      originalSource: id,
+      originalLine: 0,
+      originalColumn: source.lastIndexOf("label"),
+    });
   });
 });
